@@ -142,6 +142,29 @@ jobs:
           path: uefi-sheng
           submodules: false
 
+      - name: configure sheng iPadOS on the 184 GiB unixnu partition
+        working-directory: UniXNU
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          driver = Path('drivers/ShengUfs/RootLayout.h')
+          text = driver.read_text()
+          old = 'static const char wanted[] = "userdata";'
+          if text.count(old) != 1:
+              raise SystemExit('unexpected ShengUfs root-partition lookup; refusing a blind patch')
+          driver.write_text(text.replace(old, 'static const char wanted[] = "unixnu";'))
+          print('ShengUfs root lookup: userdata -> unixnu')
+
+          board = Path('../device/board.toml')
+          text = board.read_text()
+          old = '"data_gib" = 215'
+          if text.count(old) != 1:
+              raise SystemExit('unexpected board data_gib; refusing a blind patch')
+          board.write_text(text.replace(old, '"data_gib" = 160'))
+          print('iPadOS Data size: 215 -> 160 GiB')
+          PY
+
       - name: select Xcode
         run: |
           XCODE_DEV=""
@@ -305,6 +328,28 @@ jobs:
             args+=(--init-data)
           fi
           scripts/package.sh "${args[@]}"
+
+      - name: build iPadOS root storage image
+        if: inputs.os == '27'
+        working-directory: device
+        run: |
+          mkdir -p artifacts
+          python3 scripts/build-userdata-root-image.py --output artifacts/userdata-root.img
+          ls -lh artifacts/userdata-root.img artifacts/userdata-root.json
+          zstd -T0 -3 --sparse --force artifacts/userdata-root.img -o artifacts/userdata-root.img.zst
+          ls -lh artifacts/userdata-root.img.zst
+
+      - name: upload iPadOS root storage image
+        if: inputs.os == '27'
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-root-ipados-${{ inputs.page_size }}
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            device/artifacts/userdata-root.img.zst
+            device/artifacts/userdata-root.json
 
       - uses: actions/cache/save@v4
         if: always() && steps.refs.outputs.uses_seed == 'true' && steps.data-cache.outputs.cache-hit != 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.refs.outputs.work_dir)) != ''
