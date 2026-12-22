@@ -148,7 +148,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          driver = Path('drivers/ShengUfs/RootLayout.h')
+          driver = Path('../device/drivers/ShengUfs/RootLayout.h')
           text = driver.read_text()
           old = 'static const char wanted[] = "userdata";'
           if text.count(old) != 1:
