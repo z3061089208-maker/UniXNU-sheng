@@ -158,10 +158,24 @@ jobs:
 
           board = Path('../device/board.toml')
           text = board.read_text()
-          old = '\ndata_gib = 215\n'
-          if text.count(old) != 1:
+          old_bounds = '''["userdata"]
+          "first_lba" = 3094592
+          "last_lba" = 64007162
+          "lba_bytes" = 4096
+          '''
+          new_bounds = '''["userdata"]
+          "first_lba" = 15772416
+          "last_lba" = 64006911
+          "lba_bytes" = 4096
+          '''
+          if text.count(old_bounds) != 1:
+              raise SystemExit('unexpected board userdata geometry; refusing a blind patch')
+          text = text.replace(old_bounds, new_bounds)
+          old_data = '\ndata_gib = 215\n'
+          if text.count(old_data) != 1:
               raise SystemExit('unexpected board data_gib; refusing a blind patch')
-          board.write_text(text.replace(old, '\ndata_gib = 160\n'))
+          board.write_text(text.replace(old_data, '\ndata_gib = 160\n'))
+          print('iPadOS root capacity: 184 GiB unixnu (LBA 15772416..64006911)')
           print('iPadOS Data size: 215 -> 160 GiB')
           PY
 
@@ -331,13 +345,37 @@ jobs:
 
       - name: build iPadOS root storage image
         if: inputs.os == '27'
-        working-directory: device
+        env:
+          UNIXNU_PAGE_SIZE: '16384'
+          UNIXNU_GPU_BACKEND: native
         run: |
+          set -euo pipefail
+          WORK_DIR="UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27"
+          python3 UniXNU/unixnu build userdata -D device --os 27 --gpu-backend native
+          test -s "$WORK_DIR/userdata/userdata-root.img"
+          test -s "$WORK_DIR/userdata/userdata-root.json"
           mkdir -p artifacts
-          python3 scripts/build-userdata-root-image.py --output artifacts/userdata-root.img
-          ls -lh artifacts/userdata-root.img artifacts/userdata-root.json
-          zstd -T0 -3 --sparse --force artifacts/userdata-root.img -o artifacts/userdata-root.img.zst
+          cp "$WORK_DIR/userdata/userdata-root.json" artifacts/userdata-root.json
+          zstd -T0 -3 --sparse --force "$WORK_DIR/userdata/userdata-root.img" -o artifacts/userdata-root.img.zst
           ls -lh artifacts/userdata-root.img.zst
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path('artifacts/userdata-root.json').read_text())
+          expected_partition = 197568495616
+          data_bytes = 160 * 1024**3
+          reserve_bytes = 1024**3
+          if report['userdata_bytes'] != expected_partition:
+              raise SystemExit(f"unexpected userdata geometry: {report['userdata_bytes']}")
+          if {window['name'] for window in report['windows']} != {'OS', 'SystemOS'}:
+              raise SystemExit('root image windows are not the expected iPadOS OS and SystemOS')
+          if report['image_bytes'] + data_bytes + reserve_bytes > expected_partition:
+              raise SystemExit('root image, Data store and log reserve do not fit in unixnu')
+          print(f"root={report['image_bytes'] / 2**30:.2f} GiB, Data={data_bytes / 2**30:.0f} GiB, "
+                f"headroom={(expected_partition - data_bytes - reserve_bytes - report['image_bytes']) / 2**30:.2f} GiB")
+          print('image_sha256=' + report['image_sha256'])
+          PY
 
       - name: upload iPadOS root storage image
         if: inputs.os == '27'
@@ -348,8 +386,8 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           path: |
-            device/artifacts/userdata-root.img.zst
-            device/artifacts/userdata-root.json
+            artifacts/userdata-root.img.zst
+            artifacts/userdata-root.json
 
       - uses: actions/cache/save@v4
         if: always() && steps.refs.outputs.uses_seed == 'true' && steps.data-cache.outputs.cache-hit != 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.refs.outputs.work_dir)) != ''
