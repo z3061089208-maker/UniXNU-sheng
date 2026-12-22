@@ -158,10 +158,10 @@ jobs:
 
           board = Path('../device/board.toml')
           text = board.read_text()
-          old = '"data_gib" = 215'
+          old = '\ndata_gib = 215\n'
           if text.count(old) != 1:
               raise SystemExit('unexpected board data_gib; refusing a blind patch')
-          board.write_text(text.replace(old, '"data_gib" = 160'))
+          board.write_text(text.replace(old, '\ndata_gib = 160\n'))
           print('iPadOS Data size: 215 -> 160 GiB')
           PY
 
