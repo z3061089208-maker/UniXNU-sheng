@@ -61,6 +61,8 @@ jobs:
     timeout-minutes: 360
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_UPGRADE: 1
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
     steps:
       - name: resolve refs and build paths
         id: refs
@@ -199,9 +201,20 @@ jobs:
 
       - name: tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
+          # Homebrew no longer publishes Intel bottles. Keep its already-installed
+          # cmake/rustup/zstd/openssl and use LLVM's official x86_64 build instead
+          # of compiling LLVM from source for several hours.
+          brew install dtc mtools bison unifdef glslang blacktop/tap/ipsw
+          LLVM_VERSION="19.1.7"
+          LLVM_ARCHIVE="$RUNNER_TEMP/llvm-macos-x64.tar.xz"
+          LLVM_PREFIX="$RUNNER_TEMP/llvm-macos-x64"
+          curl --fail --location --retry 5 --retry-delay 5 \
+            --output "$LLVM_ARCHIVE" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-macOS-X64.tar.xz"
+          mkdir -p "$LLVM_PREFIX"
+          tar -xJf "$LLVM_ARCHIVE" -C "$LLVM_PREFIX" --strip-components=1
+          rm -f "$LLVM_ARCHIVE"
+          LLD_PREFIX="$LLVM_PREFIX"
           BISON_PREFIX=$(brew --prefix bison)
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
@@ -210,9 +223,13 @@ jobs:
           } >> "$GITHUB_PATH"
           TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
           mkdir -p "$TOOLCHAIN_DIR"
+          [ ! -x "$LLVM_PREFIX/bin/llvm-lib" ] && [ -x "$LLVM_PREFIX/bin/llvm-ar" ] && ln -s llvm-ar "$LLVM_PREFIX/bin/llvm-lib"
+          [ ! -e "$LLD_PREFIX/bin/lld-link" ] && [ -x "$LLD_PREFIX/bin/lld" ] && ln -s lld "$LLD_PREFIX/bin/lld-link"
           for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            [ -x "$LLVM_PREFIX/bin/$name" ] || { echo "missing prebuilt LLVM tool: $name"; exit 1; }
             ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
           done
+          [ -x "$LLD_PREFIX/bin/lld-link" ] || { echo "missing prebuilt LLD tool: lld-link"; exit 1; }
           ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
